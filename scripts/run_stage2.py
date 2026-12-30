@@ -108,6 +108,9 @@ def main():
         if args.target is None:
             args.target = "fwd_ret_6"
         print(f"Loaded {len(features)} features from Stage 1: {args.stage1_results}")
+        if not features:
+            print("ERROR: Stage 1 selected no features, so there is nothing for Stage 2 to work with.")
+            sys.exit(1)
     else:
         features = args.features
         if args.target is None:
@@ -126,7 +129,7 @@ def main():
     else:
         print(f"\nLoading pre-computed features for {len(args.tickers)} tickers...")
         try:
-            df = load_feature_matrix(args.tickers, args.start, args.end)
+            df = load_feature_matrix(args.tickers, args.start, args.end, target=args.target)
         except ValueError as exc:
             print(f"ERROR: {exc}\nOr use the --build flag.")
             sys.exit(1)

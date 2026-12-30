@@ -6,6 +6,7 @@ its files behind, and the next experiment on the default settings picked them up
 
 import json
 import os
+import sys
 
 import numpy as np
 import pandas as pd
@@ -15,6 +16,7 @@ from features import loader, pipeline
 from features.loader import load_feature_matrix, stale_features
 from features.pipeline import build_features
 from research import loop
+from scripts import run_stage2 as stage2_script
 
 DAYS = ["2025-03-10", "2025-03-11", "2025-03-12", "2025-03-13", "2025-03-14"]
 FIRST, LAST = DAYS[0], DAYS[-1]
@@ -215,3 +217,41 @@ class TestResearchLoop:
         assert built == [["AAA"], ["BBB"]]
         loop.load_experiment_features(["AAA", "BBB"], FIRST, LAST, {}, "fwd_ret_6", force_rebuild=True)
         assert built[2:] == [["AAA", "BBB"]]
+
+
+class TestStage2Script:
+    """scripts/run_stage2.py without --build, so on saved features."""
+
+    @pytest.fixture
+    def run_script(self, monkeypatch):
+        """Returns a function that runs the script and gives back the data that reaches the model."""
+        seen = []
+        monkeypatch.setattr(stage2_script, "run_stage2", lambda df, **kwargs: seen.append(df))
+
+        def run(*arguments):
+            command = ["run_stage2.py", "--tickers", "AAA", "--start", FIRST, "--end", LAST, *arguments]
+            monkeypatch.setattr(sys, "argv", command)
+            stage2_script.main()
+            return seen[0]
+
+        return run
+
+    def test_saved_features_come_with_the_target(self, add_prices, run_script):
+        """It used to load the features alone and then stop because the target was missing."""
+        add_prices("AAA", DAYS)
+        build_features(["AAA"], FIRST, LAST)
+        df = run_script("--features", "rsi_14", "--target", "fwd_ret_12")
+        assert df["target_fwd_ret_12"].notna().any()
+
+    def test_features_that_do_not_fit_stop_it(self, add_prices, run_script, capsys):
+        add_prices("AAA", DAYS)
+        build_features(["AAA"], FIRST, LAST, config=NO_STOCHASTIC)
+        with pytest.raises(SystemExit):
+            run_script("--features", "rsi_14")
+        assert "different settings (stochastic): AAA" in capsys.readouterr().out
+
+    def test_nothing_selected_in_stage_1(self, run_script, tmp_path, capsys):
+        (tmp_path / "stage1.json").write_text('{"selected_features": []}')
+        with pytest.raises(SystemExit):
+            run_script("--stage1-results", str(tmp_path / "stage1.json"))
+        assert "selected no features" in capsys.readouterr().out
