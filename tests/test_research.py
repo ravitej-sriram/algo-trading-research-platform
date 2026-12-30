@@ -1,9 +1,11 @@
-"""Tests for the research loop's bookkeeping: logs and rankings."""
+"""Tests for the research loop's bookkeeping: logs, rankings and the Skeptic."""
+
+from types import SimpleNamespace
 
 import pytest
 
 from features.loader import CODE_VERSION
-from research import loop
+from research import loop, skeptic
 from research.proposer import build_experiment_context
 
 
@@ -63,3 +65,35 @@ class TestOldResultsAreKeptApart:
         assert f"**Feature code:** {CODE_VERSION}" in text
         assert f"(vs {baseline}: test {baseline})" in text and "| Composite score | 0.001000 |" in text
         assert ("Rerun the baseline" in text) == warned
+
+
+def results(r2, target_col="target_fwd_ret_6", n_tickers=10):
+    """Stage 1 and 2 results that are unremarkable apart from the R²."""
+    s1 = SimpleNamespace(n_features_selected=20, n_features_in=194, mean_test_r2=0.0)
+    s2 = SimpleNamespace(mean_test_r2=r2, mean_train_r2=r2, std_test_r2=0.0, target_col=target_col,
+                         per_ticker_r2={f"T{i}": r2 for i in range(n_tickers)})
+    return s1, s2
+
+
+class TestSkepticTooGoodToBeTrue:
+    def test_hand_calculation(self):
+        """10 stocks count for 3.08 independent ones. 13 half-hours a day and 252 days make 10,080 bets."""
+        assert skeptic.implied_sharpe(0.01, "target_fwd_ret_6", 10) == pytest.approx(10.04, abs=0.01)
+        assert skeptic.implied_sharpe(-0.01, "target_fwd_ret_6", 10) == 0
+
+    def test_same_r2_is_less_remarkable_with_fewer_bets(self):
+        half_hours = skeptic.implied_sharpe(0.002, "target_fwd_ret_6", 10)
+        assert skeptic.implied_sharpe(0.002, "target_fwd_ret_24", 10) == pytest.approx(half_hours / 2)
+        assert skeptic.implied_sharpe(0.002, "target_fwd_ret_6", 1) < half_hours
+
+    @pytest.mark.parametrize("r2, target_col, flagged", [
+        (0.0799, "target_fwd_ret_6", True),    # EXP-031, which the old limit of 0.05 did catch
+        (0.0397, "target_fwd_ret_6", True),    # EXP-019 and
+        (0.00295, "target_fwd_ret_6", True),   # EXP-001, the same leak, which passed as clean
+        (0.00217, "target_fwd_ret_3", True),   # EXP-002
+        (-0.0021, "target_fwd_ret_6", False),  # EXP-032, run after that leak was fixed
+        (0.0003, "target_fwd_ret_6", False),   # a small edge that could be real
+    ])
+    def test_on_recorded_experiments(self, r2, target_col, flagged):
+        flags = skeptic.check(*results(r2, target_col))
+        assert any(f.startswith("HIGH_R2") for f in flags) == flagged
