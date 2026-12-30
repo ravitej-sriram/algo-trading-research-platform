@@ -11,6 +11,7 @@ Checks:
   4. Timestamp integrity (ordering, duplicates, expected range)
   5. Bar count sanity (reasonable number of bars per trading day)
   6. Cross-file consistency (no duplicate dates per ticker)
+  7. Session hours (the first and last bars of our trading day are among the busiest)
 """
 
 import os
@@ -24,6 +25,8 @@ PRICES_DIR = os.path.join(BASE_DIR, "data", "raw", "prices", "intraday")
 CONSTITUENTS_DIR = os.path.join(BASE_DIR, "data", "raw", "sp500_constituents")
 
 sys.path.insert(0, os.path.join(BASE_DIR, "scripts"))
+sys.path.insert(0, BASE_DIR)
+from features.loader import filter_regular_session
 from reconstruct_constituents import get_sp500_members
 
 # --- Known facts for validation ---
@@ -90,10 +93,6 @@ PRICE_CHECKS = [
 ]
 
 EXPECTED_COLUMNS = {"timestamp", "open", "high", "low", "close", "volume"}
-
-# Regular trading session in UTC (9:30 AM - 4:00 PM ET)
-REGULAR_SESSION_START_UTC = 14  # 14:30 rounded down
-REGULAR_SESSION_END_UTC = 21    # 21:00
 
 # Reasonable bar counts per day (5-min bars)
 # Extended hours: ~4 AM to 8 PM ET = ~192 bars max
@@ -367,6 +366,59 @@ def validate_integrity():
     return issues
 
 
+def validate_session_hours():
+    """Check that our trading session starts and ends when the market does.
+
+    Trading is heaviest just after the open and just before the close, so the first and last bars that the pipeline
+    keeps should be busier than a typical bar. When they aren't, the session is cut in the wrong place: daylight
+    saving was missed, or the timestamps are in the wrong timezone. Judged a month at a time, because the clocks
+    change and because any single day can be odd (an early close, news at noon).
+    """
+    print("Validating session hours...")
+    if not os.path.exists(PRICES_DIR):
+        print("  SKIP: No price data directory yet")
+        return 0
+
+    files = {
+        ticker: [f for f in os.listdir(os.path.join(PRICES_DIR, ticker)) if f.endswith(".parquet")]
+        for ticker in sorted(os.listdir(PRICES_DIR)) if os.path.isdir(os.path.join(PRICES_DIR, ticker))
+    }
+    with_most_days = sorted(files, key=lambda ticker: len(files[ticker]), reverse=True)
+
+    rows = []
+    for ticker in with_most_days[:5]:
+        for fname in files[ticker]:
+            try:
+                df = pd.read_parquet(os.path.join(PRICES_DIR, ticker, fname), columns=["timestamp", "volume"])
+            except Exception:
+                continue  # validate_integrity reports unreadable files
+            volume = filter_regular_session(df.sort_values("timestamp"))["volume"]
+            if len(volume) >= 20:
+                rows.append({
+                    "month": fname[:7], "date": fname[:10],
+                    "first": (volume < volume.iloc[0]).mean(), "last": (volume < volume.iloc[-1]).mean(),
+                })
+    if not rows:
+        print("  SKIP: No full trading days yet")
+        return 0
+
+    failed = 0
+    checked = 0
+    for month, days in pd.DataFrame(rows).groupby("month"):
+        if days["date"].nunique() < 10:
+            continue
+        checked += 1
+        for bar in ("first", "last"):
+            share_quieter = days[bar].mean()
+            if share_quieter < 0.5:
+                print(f"  FAIL: {month} — the {bar} bar of our session is busier than only {share_quieter:.0%} of the "
+                      "day's bars, so the session hours or the timestamps are off")
+                failed += 1
+
+    print(f"  Session hours: {checked} months checked, {failed} failed")
+    return failed
+
+
 def main():
     total_failures = 0
 
@@ -379,6 +431,7 @@ def main():
     # Run price checks only if we have price data
     total_failures += validate_prices()
     total_failures += validate_integrity()
+    total_failures += validate_session_hours()
 
     print()
     if total_failures == 0:
