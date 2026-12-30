@@ -1,6 +1,6 @@
 # Feature Definitions Reference
 
-Precise mathematical definitions for every feature in the pipeline. All windows are in **bars** (1 bar = 5 minutes). Regular session = 78 bars (14:30-21:00 UTC).
+Precise mathematical definitions for every feature in the pipeline. All windows are in **bars** (1 bar = 5 minutes). Regular session = 78 bars (9:30-16:00 New York time, all year).
 
 **Source code**: `features/indicators.py` (indicator computations), `features/targets.py` (target variables), `features/config.py` (default windows/configs).
 
@@ -265,6 +265,8 @@ Width of the opening range (first N minutes) as a percentage of price. Wider ope
 
 **Default configs**: 15m (3 bars), 30m (6 bars)
 
+**All four opening-range features are NaN until the range's last bar has closed** (the 3rd bar for 15m, the 6th for 30m), because its high and low are not known before then. On a day with fewer bars than the range they are NaN all day.
+
 ### `or_breakout_up_{N}m` — Opening Range Breakout Up
 **Formula**: `1 if C_t > OR_high, else 0`
 
@@ -283,7 +285,7 @@ Where the current close sits within the opening range. 0 = at the low, 1 = at th
 ### `intraday_mom_{N}` — Intraday Momentum
 **Formula**: `intraday_mom_N = (C_N - O_1) / O_1`
 
-Return from session open to bar N, **broadcast to all bars of the day** (same value for every bar). This captures the early-session direction as a feature for predicting the rest of the day. This was the **strongest single predictor** in cross-sectional analysis — appeared in all 4 horizons and all 20 top tickers.
+Return from session open to bar N. **NaN before bar N**, then the same value for the rest of the day. NaN all day if the day has fewer than N bars. This captures the early-session direction as a feature for predicting the rest of the day. (Its early reputation as the strongest predictor came from a lookahead bug, see the 2026-04-17 entry in `docs/decisions.md`.)
 
 **Default bar counts**: 6 (30 min), 12 (60 min), 18 (90 min)
 
@@ -323,9 +325,9 @@ Where the close sits within the current bar's range. 0 = closed at the low (bear
 First bar of the session = 0. Allows the model to learn time-of-day effects directly.
 
 ### `session_pct` — Session Progress
-**Formula**: `session_pct = bar_of_day / (total_bars_today - 1)`
+**Formula**: `session_pct = minutes_since_open / (session_minutes - 5)`, where `session_minutes` is the scheduled length (390)
 
-Session progress as a fraction from 0.0 (open) to 1.0 (close). Normalized version of bar_of_day that's consistent even on shortened trading days.
+Progress through the scheduled session, from 0.0 (first bar) to 1.0 (last bar of a full day). It is measured against the schedule rather than the number of bars the day turned out to have, which is not known until the close. On a day that ends early it stops short of 1.0.
 
 ### `minutes_since_open` — Minutes Since Open
 **Formula**: `(timestamp - session_open_timestamp) / 60`
@@ -341,14 +343,14 @@ Target variables are forward-looking and **strictly isolated** from features to 
 ### `target_fwd_ret_{N}` — Forward Return
 **Formula**: `fwd_ret_N(t) = C_{t+N} / C_t - 1`
 
-Percentage return over the **next** N bars (looking into the future). The last N bars of each session have NaN targets (no future data to compute). Used as the regression target for Lasso/Elastic Net.
+Percentage return over the **next** N bars **of the same day** (looking into the future). The last N bars of each session are NaN: their window would end the next morning, and the number would mostly be the overnight gap, which a trade closed by the end of the day never earns. Used as the regression target for Lasso/Elastic Net.
 
 **Primary horizons**: fwd_ret_6 (30 min), fwd_ret_12 (60 min)
 
 ### `target_fwd_dir_{N}` — Forward Direction
 **Formula**: `fwd_dir_N(t) = 1 if C_{t+N} > C_t, else 0`
 
-Binary version of forward return. 1 = price goes up, 0 = price goes down. Used for classification models.
+Binary version of forward return. 1 = price goes up, 0 = price goes down or is unchanged. NaN, not 0, for the last N bars of each session. Used for classification models.
 
 ---
 
@@ -393,5 +395,6 @@ Binary version of forward return. 1 = price goes up, 0 = price goes down. Used f
 
 - **Indicator warmup**: Features using rolling windows produce NaN for the first `w` bars of each day. These rows are **dropped, not filled** — forward-filling would fabricate data.
 - **Gap**: First day in the dataset has NaN (no previous session close). Dropped.
-- **Targets**: Last N bars of each day have NaN targets (no future bars). Dropped during modeling only.
+- **Opening range, intraday momentum**: NaN until the bar that completes them has closed. Dropped.
+- **Targets**: Last N bars of each day have NaN targets (they never use the next day's bars). Dropped during modeling only.
 - **Division by zero**: Channel width, Bollinger %B, bar_position, etc. produce NaN when denominator is zero (e.g., high == low). These are rare and dropped with the warmup rows.

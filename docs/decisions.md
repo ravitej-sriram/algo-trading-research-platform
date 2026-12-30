@@ -2,6 +2,17 @@
 
 Records key decisions and their rationale so they don't get re-debated in future sessions.
 
+## 2026-12-30: Four bugs in the feature pipeline fixed, with a check for each
+- **Decision**: Fix the trading hours, the targets, the opening range and the reuse of saved features. Keep EXP-001 to EXP-036 as history only: they ran on the old code, so don't compare new runs with them. Rerun a baseline first.
+- **Why**:
+  - **Trading hours were an hour late from March to November.** The session was fixed at 14:30-21:00 UTC, which is 9:30-16:00 in New York only in winter. In summer the pipeline skipped the first hour of trading and added the hour after the close. Hours are now New York time and defined once, in `filter_regular_session`. The four barrier scripts had their own copies, which also let in the bar that starts at the close.
+  - **Targets ran into the next morning.** Forward returns were shifted across the whole file, so the last N bars of each day were scored on the overnight gap, which a day trade never earns. They are now NaN.
+  - **The opening range was filled in before it was over.** The first 15 or 30 minutes of each day already carried the high and low of the full range. `session_pct` had a milder version of the same problem: it depended on how many bars the day would turn out to have.
+  - **Saved features were reused without checking what they were.** After an experiment that removed an indicator, the next one on the default settings silently got features without it. Each build now records its settings, code version and days, and anything that doesn't match is rebuilt (by the loop) or refused (by `load_feature_matrix`).
+- **Checks added**: tests that stop the data partway through a day and recompute every feature; a session-hours check in `validate_data.py`; the build record above; `HIGH_R2` in the Skeptic based on the Sharpe ratio an R² would mean, because the old limit of 0.05 let through most of the experiments affected by the April bug; and `research/controls.py`, which runs the pipeline on data with a known answer.
+- **What it changes**: The "no signal" conclusion stands. On two years of prices for the same ten stocks (from another source, because raw data isn't in the repo) the baseline selects no features, with the old code or the new.
+- **Not changed**: Early closes (two or three a year) still run to 16:00, so a few after-hours bars count as trading. Every experiment is still tested on the same last 100 days, and nothing in the code enforces the holdout.
+
 ## 2026-04-18: Barrier-breach target + double model + stop-loss — no edge; pivot to overnight features
 - **Decision**: Close out the "predict +X% barrier breach within 2h" research path. Best variant reached gross PnL = −0.4 bps/trade (net −5.4 bps after 5 bps costs). Not tradeable. Pivot candidate: predict morning breakout using overnight / pre-market / prior-day features.
 - **Why**: Reframed the problem from continuous return prediction to a binary barrier-touch target to improve signal-to-noise. EDA confirmed tradeable base rates (X=0.8%: 11%, X=1.2%: 3.7%) with heavy vol-regime concentration (Q4 vol → 4–10× the Q1 hit rate). Baseline L1 logit with 196 features showed real precision lift (top-5% at X=0.8%: 19.8% vs 6.25% base, 3.2× lift; in-quartile lifts 1.5–2.8× confirming info beyond vol regime). PnL simulation then broke it:

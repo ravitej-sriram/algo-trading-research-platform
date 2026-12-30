@@ -20,7 +20,7 @@ Always use point-in-time S&P 500 membership when working with historical data. U
 
 - Intraday prices: 5-minute bars stored as parquet files at `data/raw/prices/intraday/{TICKER}/{YYYY-MM-DD}.parquet`
 - Columns: timestamp (UTC), open, high, low, close, volume, vwap, trade_count
-- Data includes extended hours (pre-market + after-hours). Regular session is 14:30-21:00 UTC.
+- Data includes extended hours (pre-market + after-hours). Regular session is 9:30-16:00 New York time, which is 14:30-21:00 UTC in winter and 13:30-20:00 UTC in summer. Never filter on fixed UTC hours: use `features/loader.py:filter_regular_session`, the one definition of the trading day.
 - Raw prices are unadjusted — apply split/dividend adjustments in analysis code, not in raw data.
 
 ## Overfitting Safeguards
@@ -62,9 +62,9 @@ See `docs/decisions.md` (2026-04-05 entry) for full rationale.
   - `stage2_xgboost.py` — Stage 2 gradient boosting + SHAP interpretation
 - `features/` — feature generation package (importable from notebooks/scripts)
   - `config.py` — default indicator config, validation
-  - `loader.py` — load raw parquet files, filter to session hours
+  - `loader.py` — load raw parquet files, filter to session hours; load saved features, refusing any that were built with other settings, code or dates than the ones asked for
   - `indicators.py` — pure-function indicator computations (SMA, EMA, RSI, MACD, Bollinger, ATR, VWAP deviation, volume ratios, returns, opening range, intraday momentum)
-  - `targets.py` — forward-looking target variables (isolated to prevent lookahead bias)
+  - `targets.py` — forward-looking target variables (isolated to prevent lookahead bias; never cross a night)
   - `pipeline.py` — orchestrator: load → compute → assemble → save
 - `research/` — autonomous experiment loop (multi-agent research system)
   - `loop.py` — main orchestrator; run with `python research/loop.py --tickers ... --start ... --end ...`; supports `--from-proposed` to run experiments from `proposed_mutations.json`; each experiment log includes a **Baseline Comparison** section when `baseline_experiment` is set in the mutation
@@ -72,14 +72,15 @@ See `docs/decisions.md` (2026-04-05 entry) for full rationale.
   - `proposer.py` — formats completed experiment history as context for the quant agent (no API calls; paste output into Claude Code conversation to propose next experiments)
   - `propose.py` — CLI: `python research/propose.py` — prints formatted experiment context for pasting into conversation
   - `evaluator.py` — composite scoring: R²(test) − overfit penalty − instability penalty + ICIR bonus; `summarize()` also returns IC/ICIR, per-year R²/IC, per-ticker R²/IC, feature selection stability
-  - `skeptic.py` — QA checks: flags leakage, overfitting, instability, empty/bloated feature sets
+  - `skeptic.py` — QA checks: flags leakage (an R² that would mean an impossible Sharpe ratio), overfitting, instability, empty/bloated feature sets
+  - `controls.py` — runs the pipeline on shuffled targets (should find nothing) and on a planted signal (should find it); run it after changing `models/`
   - `eda_barrier_base_rate.py` — EDA for barrier-touch targets (P(+X% within H bars)); base rates by year, ticker, TOD, vol quartile
   - `baseline_barrier_logit.py` — L1 logit baseline for barrier target; walk-forward; precision@top-K overall and within vol quartiles
   - `pnl_barrier_strategy.py` — PnL backtest for barrier strategy (upper-only barrier, time-out exit, round-trip costs)
   - `pnl_double_barrier.py` — triple-barrier PnL with two models (p_up, p_dn) and exit-rule comparison (triple / hold-to-timeout / upper-cap-only)
 - `data/raw/` — immutable source data (prices, constituents)
 - `data/processed/` — derived datasets:
-  - `data/processed/features/` — indicator parquets (no target columns)
+  - `data/processed/features/` — indicator parquets (no target columns), plus a `_build.json` per ticker recording what they were built from
   - `data/processed/targets/` — all target columns separately (fwd_ret_3/6/12/24, fwd_dir_6/12)
   - `data/processed/models/` — Stage 1 and Stage 2 result JSONs
 - `data/cache/` — throwaway intermediates
@@ -87,6 +88,8 @@ See `docs/decisions.md` (2026-04-05 entry) for full rationale.
 - `tests/` — pytest unit tests (run with `python3 -m pytest tests/ -v`)
   - `conftest.py` — shared fixtures (synthetic OHLCV data, modeling matrices)
   - `test_config.py` — config merge/validation
+  - `test_loader.py` — trading hours in winter, summer and around the clock changes
+  - `test_feature_cache.py` — saved features are reused only when they match the request
   - `test_indicators.py` — all indicator functions (math, shapes, no-lookahead, edge cases)
   - `test_targets.py` — forward return/direction targets
   - `test_pipeline.py` — feature pipeline orchestration
@@ -94,6 +97,9 @@ See `docs/decisions.md` (2026-04-05 entry) for full rationale.
   - `test_stage1.py` — Stage 1 Lasso/Elastic Net feature selection
   - `test_stage2.py` — Stage 2 gradient boosting + SHAP
   - `test_bias.py` — cross-cutting bias/leakage integration tests
+  - `test_research.py` — experiment logs, rankings and the Skeptic
+  - `test_controls.py` — control runs (shuffled targets, planted signal)
+  - `test_validate_data.py` — the session-hours check
 - `docs/` — methodology and user documentation
   - `docs/data_collection_approach.md` — detailed methodology, bias mitigation, data format spec
   - `docs/feature_engineering.md` — feature catalog, two-stage modeling approach, overfitting safeguards

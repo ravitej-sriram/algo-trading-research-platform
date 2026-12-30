@@ -12,7 +12,7 @@ Built by directing Claude Code on exactly that kind of problem: one where the fa
 - **Modular, swappable stages.** Every stage is an independent module you can replace without touching the others — change the data granularity, add a feature, swap the model, or drop in a different live strategy. → [Modular by design](#modular-by-design)
 - **Two-stage ML pipeline.** Linear selection (Lasso / Elastic Net) feeds a nonlinear model (gradient boosting + SHAP), and either stage runs alone. This decouples *what's predictive* from *how it predicts*, keeps a wide feature set from overfitting the nonlinear model, and lets you test whether nonlinearity actually adds anything. → [The pipeline](#the-pipeline)
 - **Automated experiment harness with skepticism.** Runs experiments end-to-end, scores each on a composite metric, and a skeptic stage auto-flags leakage / overfit / instability — it caught the lookahead bug on its own ([EXP-030](docs/experiments/EXP-030.md)). Every run is logged with full config-and-result provenance. → [experiment logs](docs/experiments/)
-- **Layered correctness.** Three independent lines of defense: 169 synthetic-data tests (including bias/leakage and walk-forward-integrity tests), automatic data validation after every fetch, and the runtime skeptic. → [Trustworthy by construction](#trustworthy-by-construction)
+- **Layered correctness.** Three independent lines of defense: 254 synthetic-data tests (including bias/leakage and walk-forward-integrity tests), automatic data validation after every fetch, and the runtime skeptic. → [Trustworthy by construction](#trustworthy-by-construction)
 - **Research-to-execution.** Most research stops at a backtest; this one places real orders through a strategy-agnostic interface — broker integration, scheduling, a monitoring dashboard, and a free-tier cloud deploy. Paper trading only (Alpaca's paper API) — no real-money execution. → [paper-trading/](paper-trading/README.md)
 - **Next — a self-tuning research system.** Everything above is the backbone. Two pieces remain: **(1) autonomous proposal**, a model reading the leaderboard and writing the next experiments (today a human/LLM step), and **(2) closed-loop orchestration with over-search guardrails** — feeding results back automatically under a compute budget and a multiple-testing correction, so the system self-tunes *without* overfitting the metric it optimizes. With those, the platform runs propose → test → critique → repeat on its own while preserving the bias defenses that make its results trustworthy.
 
@@ -52,7 +52,7 @@ The platform's reason to exist is that these defenses are enforced, not assumed:
 - Walk-forward validation only, with an embargo gap between train and test
 - Metrics beyond R² — IC/ICIR, per-year, per-ticker, feature-selection stability — so a single window can't masquerade as edge
 - A contiguous out-of-sample block reserved for final checks and never used during development (no feature choice, hyperparameter, or experiment is selected on it — so a good number there is real, not fit)
-- 169 synthetic-data tests, including dedicated bias/leakage and walk-forward integrity checks
+- 254 synthetic-data tests, including dedicated bias/leakage and walk-forward integrity checks
 
 **These aren't theoretical — the platform has caught real traps:**
 
@@ -68,7 +68,7 @@ Each decision is logged in [`docs/decisions.md`](docs/decisions.md); sample eval
 
 ```bash
 pip install -r requirements.txt
-python3 -m pytest tests/ -v        # 169 tests, no keys or data
+python3 -m pytest tests/ -v        # 254 tests, no keys or data
 ```
 
 Full pipeline on real data:
@@ -95,7 +95,7 @@ scripts/        Data collection, validation, CLI entry points
 features/       Indicators + targets (pure functions, lookahead-isolated)
 models/         Walk-forward CV, Stage 1 (Lasso/EN), Stage 2 (GBM + SHAP)
 research/       Experiment harness, evaluation, barrier-strategy EDA/backtests
-tests/          169 pytest tests (synthetic data)
+tests/          254 pytest tests (synthetic data)
 docs/           Methodology, feature definitions, experiment logs, decision log
 data/           raw/ (immutable, gitignored) · processed/ · cache/
 paper-trading/  Strategy-agnostic live paper-trading harness

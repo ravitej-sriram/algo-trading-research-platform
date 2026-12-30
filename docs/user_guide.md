@@ -58,7 +58,7 @@ Adjust the `--end` date to yesterday. The fetcher won't have data for today unti
 python scripts/validate_data.py
 ```
 
-This checks S&P 500 membership against known historical facts, verifies stock prices against known values, and scans all parquet files for corruption. Should take a few seconds.
+This checks S&P 500 membership against known historical facts, verifies stock prices against known values, and scans all parquet files for corruption. It also checks that our trading day starts and ends when the market does: the first and last bars should be among the busiest of the day, every month. Should take a few seconds.
 
 ### Update S&P 500 membership (run monthly or after rebalances)
 
@@ -115,6 +115,12 @@ df = load_feature_matrix(["AAPL", "MSFT"], "2024-01-02", "2024-06-30")
 ```
 
 Features are saved to `data/processed/features/{TICKER}/{YYYY-MM-DD}.parquet`. The default config generates ~194 features. See `docs/feature_engineering.md` for the full feature catalog and modeling approach.
+
+**Saved features are only reused when they fit the request.** Each ticker's folder has a `_build.json` recording the settings, the version of the feature code (any edit to it counts as a new version) and the trading days it was built from. If any of these differ from what you ask for, `load_feature_matrix` stops with an error that says what is different and how to rebuild. Features saved before this was added have no record and need one rebuild.
+
+Two things follow:
+- **Build the whole period in one go.** A new build replaces the previous record, because the first day of every build is lost to indicator warm-up and stitching builds together would leave holes. To add new days, build again from the original start date.
+- **Custom settings have to be passed when loading too**: `load_feature_matrix(..., config=my_config)`.
 
 ## Stage 1: Feature Selection (Lasso / Elastic Net)
 
@@ -260,6 +266,16 @@ python research/loop.py --tickers AAPL MSFT GOOGL \
     --rerun EXP-001
 ```
 
+### Check that the pipeline itself works (control runs)
+
+```bash
+python research/controls.py --tickers AAPL MSFT GOOGL --start 2023-01-03 --end 2024-12-31
+```
+
+This runs both stages on data with a known answer. First the targets are shuffled between days, so there is nothing to find and the pipeline should find nothing. Then a signal is planted, and the pipeline should find it. Run it after changing anything in `models/`. It repeats each control on 5 shuffles, so it takes as long as 10 experiments, and it saves no results.
+
+The verdict rests on the average because a single run is mostly luck. With 100 test days, luck alone moves the IC of one experiment by as much as 0.04 with three stocks and 0.03 with ten. Keep that in mind when reading any single experiment too. If a control fails narrowly, repeat it with `--runs 10` before you go looking for a bug.
+
 ### Tune sparsity penalty
 
 The sparsity penalty controls feature bloat in Stage 1. Higher values force fewer features to be selected:
@@ -295,12 +311,14 @@ for e in exps:
 
 Or open any `docs/experiments/EXP-NNN.md` file for the full narrative log.
 
+**Only compare experiments that ran on the same feature code.** Every experiment records which version it ran on. In the review table and in `propose.py`, results from another version are listed last and marked with †. EXP-001 to EXP-036 all predate the fixes of December 2026, so rerun a baseline before comparing anything with them.
+
 
 ### Skeptic flags to watch for
 
 | Flag | Meaning |
 |------|---------|
-| `HIGH_R2` | R² > 0.05 — suspiciously good, check for data leakage |
+| `HIGH_R2` | R² that would mean a Sharpe ratio above 3 if every forecast were traded, before costs — suspiciously good, check for data leakage. For 30-minute forecasts on 10 stocks that is any R² above 0.0009 |
 | `OVERFIT` | Train R² exceeds test R² by > 0.01 |
 | `UNSTABLE` | Fold std > 3× \|mean R²\| — signal isn't consistent |
 | `MANY_FEATURES` | Stage 1 kept > 60 features — try higher `--sparsity-penalty` |
@@ -358,17 +376,17 @@ Edit `research/mutations.py` and append to the `MUTATIONS` list:
     "config_delta": {},                              # no feature rebuild needed
     "stage1_args": {},
     "stage2_args": {"learning_rate": 0.05, "max_depth": 3},
-    "needs_rebuild": False,                          # reuse existing feature parquets
+    "needs_rebuild": False,                          # rebuild features only if they don't fit
 },
 ```
 
-**`needs_rebuild` rule**: Set to `True` only if you change `config_delta` (indicator config changes require new features). Set to `False` for any experiment that only changes Stage 1 or Stage 2 hyperparameters.
+**`needs_rebuild` rule**: Leave it `False`. The loop compares the saved features with what the experiment needs and rebuilds them when they don't fit, so a wrong value can no longer give wrong results. `True` forces a rebuild every time.
 
-**Ordering rule**: Put `needs_rebuild=False` experiments before `needs_rebuild=True` ones to maximise reuse of existing feature parquets.
+**Ordering rule**: Put experiments with the same `config_delta` next to each other, so the features they share are built once.
 
 ## Running Tests
 
-Run the full test suite (167 tests) to verify everything works:
+Run the full test suite to verify everything works:
 
 ```bash
 python3 -m pytest tests/ -v
@@ -449,9 +467,11 @@ python scripts/fetch_intraday_prices.py --tickers AAPL --start 2024-01-02 --end 
 
 To re-download everything for a ticker, delete its folder and re-run the fetcher.
 
+Then rebuild that ticker's features with `scripts/build_features.py`. The build record notices days that are new, but not prices that changed inside a day it already has.
+
 ## Tips
 
 - **Large fetches take time**: ~500 tickers x 250 trading days = 125,000 API calls at ~3/second = ~12 hours. Plan accordingly and let it run overnight if needed.
 - **Safe to interrupt**: Press Ctrl+C anytime. The fetcher saves each file as it goes. Re-running picks up where you left off.
 - **Overlap is free**: Setting `--start` earlier than needed costs nothing — existing files are skipped instantly.
-- **Extended hours included**: The raw data includes pre-market and after-hours bars. Filter in your analysis code if you only want regular session (9:30 AM - 4:00 PM ET = 14:30-21:00 UTC).
+- **Extended hours included**: The raw data includes pre-market and after-hours bars. If you only want the regular session (9:30 AM - 4:00 PM in New York), use `features/loader.py:filter_regular_session`. Don't filter on fixed UTC hours: they shift by an hour between winter (14:30-21:00) and summer (13:30-20:00).
