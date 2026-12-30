@@ -15,7 +15,7 @@ import pytest
 from features import indicators as ind
 from features.targets import forward_return, forward_direction
 from features.config import DEFAULT_CONFIG
-from features.pipeline import _compute_indicators, _compute_target
+from features.pipeline import ALL_TARGETS, _compute_indicators, _compute_target
 from models.walk_forward import WalkForwardCV
 from models.stage1_lasso import _get_feature_cols, META_COLS
 
@@ -63,6 +63,15 @@ class TestNoLookaheadInPipeline:
 class TestTargetIsolation:
     """Targets MUST look ahead — and nothing else should."""
 
+    @pytest.mark.parametrize("target", ALL_TARGETS)
+    def test_target_never_reaches_the_next_day(self, multi_day_df, target):
+        """A trade that is closed by the end of the day can't earn the overnight move, so no target may include it."""
+        other_future = multi_day_df.copy()
+        other_future.loc[78:, "close"] *= 0.1  # crash every day after the first
+        pd.testing.assert_series_equal(
+            _compute_target(multi_day_df, target).iloc[:78], _compute_target(other_future, target).iloc[:78],
+        )
+
     def test_target_columns_prefixed(self, single_day_df):
         """All target columns must start with 'target_' prefix."""
         ret = _compute_target(single_day_df, "fwd_ret_6")
@@ -73,8 +82,11 @@ class TestTargetIsolation:
 
     def test_target_uses_future_close(self):
         """Forward return at bar i depends on close at bar i+N."""
-        close = pd.Series([100.0, 105.0, 110.0, 115.0, 120.0])
-        ret = forward_return(close, bars=2)
+        df = pd.DataFrame({
+            "timestamp": pd.date_range("2025-03-10 13:30", periods=5, freq="5min", tz="UTC"),
+            "close": [100.0, 105.0, 110.0, 115.0, 120.0],
+        })
+        ret = forward_return(df, bars=2)
         # Bar 0: (110/100 - 1) = 0.1
         assert ret.iloc[0] == pytest.approx(0.1)
         # Verify it's using close[i+2], not close[i-2]

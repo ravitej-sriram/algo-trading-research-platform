@@ -123,9 +123,9 @@ def _compute_target(df: pd.DataFrame, target: str) -> pd.Series:
     if len(parts) == 3 and parts[0] == "fwd":
         bars = int(parts[2])
         if parts[1] == "ret":
-            return tgt.forward_return(df["close"], bars)
+            return tgt.forward_return(df, bars)
         if parts[1] == "dir":
-            return tgt.forward_direction(df["close"], bars)
+            return tgt.forward_direction(df, bars)
     raise ValueError(f"Unknown target '{target}'. Use 'fwd_ret_N' or 'fwd_dir_N'.")
 
 
