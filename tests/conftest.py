@@ -12,12 +12,12 @@ import pytest
 
 @pytest.fixture
 def single_day_df():
-    """78-bar single trading day (full regular session 14:30-21:00 UTC).
+    """78-bar single trading day (full regular session, 9:30-16:00 New York time).
 
     Price follows a gentle uptrend with realistic OHLCV structure.
     """
     n_bars = 78
-    base_time = pd.Timestamp("2025-03-10 14:30:00", tz="UTC")
+    base_time = pd.Timestamp("2025-03-10 09:30", tz="America/New_York").tz_convert("UTC")
     timestamps = [base_time + pd.Timedelta(minutes=5 * i) for i in range(n_bars)]
 
     np.random.seed(42)
@@ -49,7 +49,7 @@ def multi_day_df(single_day_df):
     for i, date in enumerate(["2025-03-10", "2025-03-11", "2025-03-12"]):
         day = single_day_df.copy()
         # Shift timestamps to the correct date
-        base = pd.Timestamp(f"{date} 14:30:00", tz="UTC")
+        base = pd.Timestamp(f"{date} 09:30", tz="America/New_York").tz_convert("UTC")
         day["timestamp"] = [base + pd.Timedelta(minutes=5 * j) for j in range(len(day))]
         # Offset prices so each day is slightly different
         day["close"] = day["close"] + i * 5
@@ -64,7 +64,7 @@ def multi_day_df(single_day_df):
 def short_df():
     """Very short DataFrame (5 bars) for edge-case testing."""
     timestamps = [
-        pd.Timestamp("2025-03-10 14:30:00", tz="UTC") + pd.Timedelta(minutes=5 * i)
+        pd.Timestamp("2025-03-10 09:30", tz="America/New_York").tz_convert("UTC") + pd.Timedelta(minutes=5 * i)
         for i in range(5)
     ]
     return pd.DataFrame({
@@ -84,7 +84,7 @@ def flat_price_df():
     """DataFrame where all prices are identical (tests division-by-zero guards)."""
     n = 20
     timestamps = [
-        pd.Timestamp("2025-03-10 14:30:00", tz="UTC") + pd.Timedelta(minutes=5 * i)
+        pd.Timestamp("2025-03-10 09:30", tz="America/New_York").tz_convert("UTC") + pd.Timedelta(minutes=5 * i)
         for i in range(n)
     ]
     return pd.DataFrame({
@@ -113,7 +113,7 @@ def feature_matrix_for_modeling():
     dates = pd.bdate_range("2024-06-01", periods=n_days)
     timestamps = []
     for d in dates:
-        base = pd.Timestamp(d).tz_localize("UTC") + pd.Timedelta(hours=14, minutes=30)
+        base = pd.Timestamp(f"{d.date()} 09:30", tz="America/New_York").tz_convert("UTC")
         timestamps.extend([base + pd.Timedelta(minutes=5 * i) for i in range(bars_per_day)])
 
     # Features: some with genuine (weak) signal, some pure noise

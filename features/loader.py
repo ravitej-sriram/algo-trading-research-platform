@@ -7,6 +7,8 @@ import warnings
 
 import pandas as pd
 
+from features.config import DEFAULT_CONFIG, SESSION_TZ
+
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PRICES_DIR = os.path.join(BASE_DIR, "data", "raw", "prices", "intraday")
 FEATURES_DIR = os.path.join(BASE_DIR, "data", "processed", "features")
@@ -24,10 +26,15 @@ def load_ticker_day(ticker: str, date: str) -> pd.DataFrame | None:
 
 
 def filter_regular_session(
-    df: pd.DataFrame, session_start: str = "14:30", session_end: str = "21:00"
+    df: pd.DataFrame,
+    session_start: str = DEFAULT_CONFIG["session_start"],
+    session_end: str = DEFAULT_CONFIG["session_end"],
 ) -> pd.DataFrame:
-    """Filter to regular trading session hours (UTC)."""
-    time_col = df["timestamp"].dt.time
+    """Keep the bars that start within the trading session. Hours are New York time.
+
+    This is the only definition of the trading day in the project. Use it instead of writing the hours out again.
+    """
+    time_col = pd.to_datetime(df["timestamp"], utc=True).dt.tz_convert(SESSION_TZ).dt.time
     start = pd.Timestamp(f"2000-01-01 {session_start}").time()
     end = pd.Timestamp(f"2000-01-01 {session_end}").time()
     return df[(time_col >= start) & (time_col < end)].reset_index(drop=True)
@@ -37,8 +44,8 @@ def load_ticker_range(
     ticker: str,
     start: str,
     end: str,
-    session_start: str = "14:30",
-    session_end: str = "21:00",
+    session_start: str = DEFAULT_CONFIG["session_start"],
+    session_end: str = DEFAULT_CONFIG["session_end"],
 ) -> pd.DataFrame:
     """Load and concatenate multiple days for a ticker, filtered to session hours."""
     dates = pd.bdate_range(start=start, end=end)

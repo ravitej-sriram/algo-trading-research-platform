@@ -7,9 +7,13 @@ Override by passing a partial dict to build_features() — it merges with defaul
 Default config generates ~200 features.
 """
 
+# Trading hours are New York time. New York moves its clocks twice a year and UTC does not, so a window fixed in
+# UTC is only right in winter: 14:30-21:00 UTC is 10:30-17:00 in New York from March to November.
+SESSION_TZ = "America/New_York"
+
 DEFAULT_CONFIG = {
-    "session_start": "14:30",  # UTC
-    "session_end": "21:00",    # UTC
+    "session_start": "09:30",  # New York time
+    "session_end": "16:00",    # New York time
     "indicators": {
         # --- Moving averages (10 + 10 = 20) ---
         "sma": {"windows": [3, 5, 8, 10, 15, 20, 30, 40, 50, 60]},
@@ -127,7 +131,18 @@ DEFAULT_CONFIG = {
 
 # Total: ~194 features with default config
 
-BARS_PER_SESSION = 78  # regular session: 14:30-21:00 UTC at 5-min intervals
+BARS_PER_SESSION = 78  # regular session: 9:30-16:00 New York time at 5-min intervals
+
+
+def _minute_of_day(clock: str) -> int:
+    """'09:30' -> 570."""
+    hours, minutes = clock.split(":")
+    return int(hours) * 60 + int(minutes)
+
+
+def session_minutes(config: dict) -> int:
+    """Length of the configured trading session in minutes (390 for 9:30-16:00)."""
+    return _minute_of_day(config["session_end"]) - _minute_of_day(config["session_start"])
 
 
 def merge_config(overrides: dict | None) -> dict:
@@ -149,6 +164,15 @@ def merge_config(overrides: dict | None) -> dict:
 
 def validate_config(config: dict) -> None:
     """Raise ValueError if config has obviously wrong values."""
+    start = config.get("session_start", DEFAULT_CONFIG["session_start"])
+    end = config.get("session_end", DEFAULT_CONFIG["session_end"])
+    # Raw files and daily features change day at midnight UTC, which is 19:00 in New York in winter
+    if not (_minute_of_day("04:00") <= _minute_of_day(start) < _minute_of_day(end) <= _minute_of_day("19:00")):
+        raise ValueError(
+            f"Session hours are New York time and must fall between 04:00 and 19:00, got {start}-{end}. "
+            "(They were UTC before December 2026: 14:30-21:00 UTC is now 09:30-16:00.)"
+        )
+
     indicators = config.get("indicators", {})
 
     for key in ("sma", "ema", "ma_deviation", "rsi", "atr", "atr_ratio", "volume_ratio",

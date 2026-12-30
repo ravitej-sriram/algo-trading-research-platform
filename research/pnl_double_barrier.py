@@ -17,6 +17,7 @@ from sklearn.preprocessing import StandardScaler
 import warnings, sys
 warnings.filterwarnings("ignore")
 sys.path.insert(0, ".")
+from features.loader import filter_regular_session
 from models.walk_forward import WalkForwardCV
 
 RAW_DIR = Path("data/raw/prices/intraday")
@@ -31,7 +32,7 @@ NON_FEATURE_COLS = {"timestamp", "open", "high", "low", "close", "volume", "vwap
 def build_targets(ticker: str, x: float) -> pd.DataFrame:
     files = sorted((RAW_DIR / ticker).glob("*.parquet"))
     px = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
-    px = px.sort_values("timestamp").set_index("timestamp").between_time("14:30", "21:00")
+    px = filter_regular_session(px.sort_values("timestamp")).set_index("timestamp")
     high, low, close = px["high"].values, px["low"].values, px["close"].values
     dates = np.array(pd.Series(px.index.date).values)
     n = len(px)
