@@ -9,7 +9,7 @@ import warnings
 
 import pandas as pd
 
-from features.config import merge_config, validate_config
+from features.config import merge_config, session_minutes, validate_config
 from features.loader import load_ticker_range, FEATURES_DIR, TARGETS_DIR
 from features import indicators as ind
 from features import targets as tgt
@@ -110,7 +110,7 @@ def _compute_indicators(df: pd.DataFrame, config: dict) -> pd.DataFrame:
     for n in cfg.get("intraday_momentum", {}).get("first_hour_bars", []):
         result[f"intraday_mom_{n}"] = ind.compute_intraday_momentum(df, n)
     if cfg.get("time_features"):
-        result = pd.concat([result, ind.compute_time_features(df)], axis=1)
+        result = pd.concat([result, ind.compute_time_features(df, session_minutes(config))], axis=1)
     if cfg.get("cumulative_return"):
         result["cum_ret"] = ind.compute_cumulative_return(df)
 

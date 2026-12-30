@@ -329,33 +329,27 @@ def compute_consecutive_bars(close: pd.Series) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 def compute_opening_range(df: pd.DataFrame, minutes: int = 30) -> pd.DataFrame:
-    """Opening range metrics. Computes per-day, then merges back."""
+    """Opening range metrics, computed per day.
+
+    NaN until the range's last bar has closed. Its high and low are not known before then, so filling them in
+    earlier would show the first bars of the day prices that have not happened yet.
+    """
     bars = minutes // 5
-    df = df.copy()
-    df["_date"] = df["timestamp"].dt.date
+    day = df["timestamp"].dt.date
+    bar_of_day = df.groupby(day).cumcount()
+    in_range = bar_of_day < bars
+    complete = bar_of_day >= bars - 1
+
+    or_high = df["high"].where(in_range).groupby(day).transform("max").where(complete)
+    or_low = df["low"].where(in_range).groupby(day).transform("min").where(complete)
+
     suffix = f"_{minutes}m"
-
-    or_stats = []
-    for date, group in df.groupby("_date"):
-        first_bars = group.head(bars)
-        or_high = first_bars["high"].max()
-        or_low = first_bars["low"].min()
-        or_stats.append({"_date": date, "_or_high": or_high, "_or_low": or_low})
-
-    or_df = pd.DataFrame(or_stats)
-    merged = df.merge(or_df, on="_date", how="left")
-
-    or_width_pct = (merged["_or_high"] - merged["_or_low"]) / merged["_or_low"]
-    breakout_up = (merged["close"] > merged["_or_high"]).astype(int)
-    breakout_down = (merged["close"] < merged["_or_low"]).astype(int)
-    or_position = (merged["close"] - merged["_or_low"]) / (merged["_or_high"] - merged["_or_low"])
-
     return pd.DataFrame({
-        f"or_width_pct{suffix}": or_width_pct.values,
-        f"or_breakout_up{suffix}": breakout_up.values,
-        f"or_breakout_down{suffix}": breakout_down.values,
-        f"or_position{suffix}": or_position.values,
-    }, index=df.index)
+        f"or_width_pct{suffix}": (or_high - or_low) / or_low,
+        f"or_breakout_up{suffix}": (df["close"] > or_high).astype(float).where(complete),
+        f"or_breakout_down{suffix}": (df["close"] < or_low).astype(float).where(complete),
+        f"or_position{suffix}": (df["close"] - or_low) / (or_high - or_low),
+    })
 
 
 # ---------------------------------------------------------------------------
@@ -363,13 +357,19 @@ def compute_opening_range(df: pd.DataFrame, minutes: int = 30) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 def compute_intraday_momentum(df: pd.DataFrame, first_n_bars: int) -> pd.Series:
-    """Return from session open to bar N, broadcast to all bars of the day."""
+    """Return from session open to bar N, for bar N and every later bar of the day.
+
+    NaN before bar N, and all day if the day has fewer than N bars.
+    """
     df = df.copy()
     df["_date"] = df["timestamp"].dt.date
 
     momentum = []
+    idx = first_n_bars - 1
     for date, group in df.groupby("_date"):
-        idx = min(first_n_bars - 1, len(group) - 1)
+        if len(group) <= idx:
+            momentum.extend([float("nan")] * len(group))
+            continue
         first_close = group.iloc[idx]["close"]
         session_open = group.iloc[0]["open"]
         ret = (first_close - session_open) / session_open if session_open != 0 else 0.0
@@ -383,18 +383,25 @@ def compute_intraday_momentum(df: pd.DataFrame, first_n_bars: int) -> pd.Series:
 # Time-of-day features
 # ---------------------------------------------------------------------------
 
-def compute_time_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Bar number within session, session progress %, minutes since open."""
+def compute_time_features(df: pd.DataFrame, session_minutes: int = 390) -> pd.DataFrame:
+    """Bar number within session, session progress %, minutes since open.
+
+    Args:
+        df: One ticker's bars in time order.
+        session_minutes: Scheduled length of the session. Progress is measured against this rather than the number
+            of bars the day turned out to have, which is not known until the close.
+    """
     df = df.copy()
     df["_date"] = df["timestamp"].dt.date
 
     bar_of_day = df.groupby("_date").cumcount()
-    bars_in_day = df.groupby("_date")["_date"].transform("count")
-    session_pct = bar_of_day / (bars_in_day - 1).clip(lower=1)
 
     # Minutes since session open
     session_open_time = df.groupby("_date")["timestamp"].transform("min")
     minutes_since_open = (df["timestamp"] - session_open_time).dt.total_seconds() / 60
+
+    # The last 5-minute bar of a full session starts 5 minutes before the close
+    session_pct = minutes_since_open / (session_minutes - 5)
 
     return pd.DataFrame({
         "bar_of_day": bar_of_day.values,

@@ -56,6 +56,30 @@ class TestNoLookaheadInPipeline:
             )
 
 
+class TestCutTheDayShort:
+    """Stop the data partway through a day and recompute: nothing already computed may change.
+
+    The test above cuts between days, so it can't see a feature that peeks later into the same day. That is how the
+    opening-range features passed it while using highs and lows that had not happened yet.
+    """
+
+    def test_features_only_use_bars_already_seen(self, multi_day_df):
+        full = _compute_indicators(multi_day_df, DEFAULT_CONFIG)
+        feature_cols = [c for c in full.columns if c not in META_COLS]
+
+        peeking = {}
+        for bars_seen in (1, 2, 3, 4, 6, 7, 12, 13, 18, 30, 60, 77):
+            cut = 2 * 78 + bars_seen  # two full days, then part of the third
+            partial = _compute_indicators(multi_day_df.iloc[:cut].reset_index(drop=True), DEFAULT_CONFIG)
+            for col in feature_cols:
+                same = np.allclose(full[col].iloc[:cut].astype(float), partial[col].astype(float),
+                                   rtol=1e-9, atol=1e-12, equal_nan=True)
+                if not same:
+                    peeking.setdefault(col, []).append(bars_seen)
+
+        assert not peeking, f"These features changed once later bars arrived (feature: bars seen): {peeking}"
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Target Isolation: Targets must use future data (and only targets)
 # ──────────────────────────────────────────────────────────────────────

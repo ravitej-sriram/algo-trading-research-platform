@@ -449,13 +449,32 @@ class TestOpeningRange:
         assert len(result) == len(single_day_df)
 
     def test_breakouts_are_binary(self, single_day_df):
-        result = ind.compute_opening_range(single_day_df, minutes=30)
+        result = ind.compute_opening_range(single_day_df, minutes=30).iloc[5:]
         assert set(result["or_breakout_up_30m"].unique()).issubset({0, 1})
         assert set(result["or_breakout_down_30m"].unique()).issubset({0, 1})
 
     def test_width_positive(self, single_day_df):
-        result = ind.compute_opening_range(single_day_df, minutes=30)
+        result = ind.compute_opening_range(single_day_df, minutes=30).iloc[5:]
         assert (result["or_width_pct_30m"] >= 0).all()
+
+    def test_blank_until_the_range_is_complete(self, multi_day_df):
+        """A 30-minute range is known once its 6th bar closes, on every day."""
+        result = ind.compute_opening_range(multi_day_df, minutes=30)
+        for day_start in (0, 78, 156):
+            assert result.iloc[day_start:day_start + 5].isna().all().all()
+            assert result.iloc[day_start + 5:day_start + 78].notna().all().all()
+
+    def test_values_against_hand_calculation(self, short_df):
+        """15-minute range over highs 101, 102, 100.5 and lows 99, 100, 98.5."""
+        result = ind.compute_opening_range(short_df, minutes=15)
+        assert result["or_width_pct_15m"].iloc[4] == pytest.approx((102.0 - 98.5) / 98.5)
+        assert result["or_position_15m"].iloc[4] == pytest.approx((102.5 - 98.5) / (102.0 - 98.5))
+        assert list(result["or_breakout_up_15m"].iloc[2:]) == [0, 0, 1]  # only the last close, 102.5, is above 102
+        assert list(result["or_breakout_down_15m"].iloc[2:]) == [0, 0, 0]
+
+    def test_day_shorter_than_the_range_is_blank(self, short_df):
+        """Five bars can't complete a 30-minute range."""
+        assert ind.compute_opening_range(short_df, minutes=30).isna().all().all()
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -472,6 +491,11 @@ class TestIntradayMomentum:
     def test_output_length(self, single_day_df):
         result = ind.compute_intraday_momentum(single_day_df, first_n_bars=6)
         assert len(result) == len(single_day_df)
+
+    def test_day_with_fewer_than_n_bars_is_blank(self, short_df):
+        """A 5-bar return must not be passed off as the first-6-bars return."""
+        assert ind.compute_intraday_momentum(short_df, first_n_bars=6).isna().all()
+        assert ind.compute_intraday_momentum(short_df, first_n_bars=5).notna().sum() == 1
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -493,6 +517,12 @@ class TestTimeFeatures:
         result = ind.compute_time_features(single_day_df)
         assert result["session_pct"].iloc[0] == pytest.approx(0.0)
         assert result["session_pct"].iloc[-1] == pytest.approx(1.0)
+
+    def test_session_pct_does_not_reveal_an_early_close(self, single_day_df):
+        """The first half of a day must look the same whether or not trading then stops."""
+        full = ind.compute_time_features(single_day_df)["session_pct"]
+        half = ind.compute_time_features(single_day_df.iloc[:39])["session_pct"]
+        pd.testing.assert_series_equal(full.iloc[:39], half)
 
     def test_minutes_since_open_first_is_zero(self, single_day_df):
         result = ind.compute_time_features(single_day_df)
