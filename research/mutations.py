@@ -10,10 +10,11 @@ Fields:
   config_delta -- overrides passed to build_features(config=...). Empty = baseline.
   stage1_args  -- overrides to run_stage1() kwargs
   stage2_args  -- overrides to run_stage2() kwargs
-  needs_rebuild-- True if config_delta changes feature parquets (rebuild required)
+  needs_rebuild-- True forces a feature rebuild. Leave it False: the loop already
+                  rebuilds features whose settings, dates or code don't match.
 
-Ordering rule: CLI-only mutations (needs_rebuild=False) come before config
-mutations (needs_rebuild=True) so they reuse the baseline feature parquets.
+Ordering rule: keep experiments with the same config_delta together, so the
+features they share are built once.
 """
 
 MUTATIONS: list[dict] = [

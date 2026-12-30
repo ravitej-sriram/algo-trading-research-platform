@@ -36,6 +36,19 @@ def score(s1: "Stage1Results", s2: "Stage2Results") -> float:
     return r2 - 0.5 * gap - 0.3 * s2.std_test_r2 + icir_bonus
 
 
+def rank_experiments(index: dict[str, dict], feature_code: str) -> list[dict]:
+    """Experiments best first, but those run on other versions of the feature code after all the others.
+
+    Scores only compare when the features were computed the same way. The best of the early experiments owe their
+    score to features that saw the future, and would otherwise sit above every honest result.
+    """
+    def key(rec: dict) -> tuple[bool, float]:
+        score = rec["score"] if rec["score"] != float("-inf") else -999
+        return rec.get("feature_code") == feature_code, score
+
+    return sorted(index.values(), key=key, reverse=True)
+
+
 def summarize(s1: "Stage1Results", s2: "Stage2Results") -> dict:
     """Extract key metrics into a flat dict for display and JSON logging."""
     top = sorted(s2.shap_importance.items(), key=lambda x: x[1], reverse=True)[:5]

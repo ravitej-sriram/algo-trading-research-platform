@@ -15,11 +15,10 @@ warnings.filterwarnings("ignore")
 
 import sys
 sys.path.insert(0, ".")
-from features.loader import filter_regular_session
+from features.loader import filter_regular_session, load_feature_matrix
 from models.walk_forward import WalkForwardCV
 
 RAW_DIR = Path("data/raw/prices/intraday")
-FEAT_DIR = Path("data/processed/features")
 UNIVERSE = ["AAPL", "MSFT", "GOOGL", "JPM", "BAC", "GS", "XOM", "CVX", "JNJ", "UNH"]
 H = 24
 COST_BPS = 5              # round-trip cost (5 bps total, i.e. 2.5 bps each side)
@@ -63,9 +62,7 @@ def build_labels_and_exits(ticker: str, x_barrier: float) -> pd.DataFrame:
 
 
 def load_features(ticker: str) -> pd.DataFrame:
-    files = sorted((FEAT_DIR / ticker).glob("*.parquet"))
-    df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
-    return df.sort_values("timestamp").set_index("timestamp")
+    return load_feature_matrix([ticker]).set_index("timestamp")
 
 
 def run_for_x(x_barrier: float, top_k_frac: float = 0.05):

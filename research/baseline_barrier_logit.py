@@ -11,11 +11,10 @@ from sklearn.preprocessing import StandardScaler
 
 import sys
 sys.path.insert(0, ".")
-from features.loader import filter_regular_session
+from features.loader import filter_regular_session, load_feature_matrix
 from models.walk_forward import WalkForwardCV
 
 RAW_DIR = Path("data/raw/prices/intraday")
-FEAT_DIR = Path("data/processed/features")
 UNIVERSE = ["AAPL", "MSFT", "GOOGL", "JPM", "BAC", "GS", "XOM", "CVX", "JNJ", "UNH"]
 X_BARRIER = 0.008
 H = 24
@@ -38,10 +37,7 @@ def build_labels(ticker: str) -> pd.DataFrame:
 
 
 def load_features(ticker: str) -> pd.DataFrame:
-    files = sorted((FEAT_DIR / ticker).glob("*.parquet"))
-    df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
-    df = df.sort_values("timestamp").set_index("timestamp")
-    return df
+    return load_feature_matrix([ticker]).set_index("timestamp")
 
 
 def assemble(ticker: str) -> pd.DataFrame:

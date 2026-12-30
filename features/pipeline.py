@@ -4,14 +4,18 @@ Feature generation pipeline. Orchestrates loading, indicator computation, and sa
 Reads from data/raw/ (never writes). Writes features to data/processed/features/.
 """
 
+import json
 import os
 import warnings
 
 import pandas as pd
 
 from features.config import merge_config, session_minutes, validate_config
-from features.loader import load_ticker_range, FEATURES_DIR, TARGETS_DIR
+from features.loader import (
+    FEATURES_DIR, TARGETS_DIR, build_record_path, load_ticker_range, plain_config, raw_days,
+)
 from features import indicators as ind
+from features import loader
 from features import targets as tgt
 
 # All target specs computed and saved on every build — never rebuild just to
@@ -164,6 +168,36 @@ def _save_targets(df: pd.DataFrame, ticker: str) -> int:
     return count
 
 
+def _save_build(df: pd.DataFrame, ticker: str, days: list[str], config: dict) -> int:
+    """Replace a ticker's saved features and targets for these days. Returns the number of feature files.
+
+    Also records what they were built from, so load_feature_matrix() can tell whether they fit a request. The record
+    is removed first and written last: if a build is interrupted there is none, and nothing half-finished gets used.
+
+    The record covers this build only, not days saved by earlier ones. Every build loses its first day to indicator
+    warmup, so a range pieced together from several builds would have a hole at each seam.
+    """
+    record_path = build_record_path(ticker)
+
+    # A day can end up with no rows (warmup), so clear its old files rather than count on overwriting them
+    old_paths = [record_path]
+    old_paths += [os.path.join(d, ticker, f"{day}.parquet") for d in (FEATURES_DIR, TARGETS_DIR) for day in days]
+    for path in old_paths:
+        if os.path.exists(path):
+            os.remove(path)
+
+    n_files = 0
+    if not df.empty:
+        n_files = _save_features(df, ticker)
+        _save_targets(df, ticker)
+
+    os.makedirs(os.path.dirname(record_path), exist_ok=True)
+    with open(f"{record_path}.tmp", "w") as f:
+        json.dump({"code": loader.CODE_VERSION, "config": plain_config(config), "days": days}, f)
+    os.replace(f"{record_path}.tmp", record_path)
+    return n_files
+
+
 def build_features(
     tickers: list[str],
     start: str,
@@ -194,6 +228,7 @@ def build_features(
     for i, ticker in enumerate(tickers):
         print(f"  [{i + 1}/{len(tickers)}] Computing features for {ticker}...")
 
+        days = raw_days(ticker, start, end)
         raw = load_ticker_range(
             ticker, start, end,
             session_start=cfg["session_start"],
@@ -202,6 +237,8 @@ def build_features(
 
         if raw.empty:
             warnings.warn(f"No data for {ticker}, skipping")
+            if save and days:
+                _save_build(raw, ticker, days, cfg)
             continue
 
         featured = _compute_indicators(raw, cfg)
@@ -227,8 +264,7 @@ def build_features(
             print(f"    Dropped {dropped} warmup rows ({dropped}/{pre_drop})")
 
         if save:
-            n_files = _save_features(featured, ticker)
-            _save_targets(featured, ticker)
+            n_files = _save_build(featured, ticker, days, cfg)
             print(f"    Saved {n_files} daily feature files")
 
         all_frames.append(featured)

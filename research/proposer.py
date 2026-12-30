@@ -14,6 +14,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from features.loader import CODE_VERSION
+from research.evaluator import rank_experiments
+
 _ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -22,13 +25,14 @@ def build_experiment_context(index: dict[str, dict]) -> str:
     if not index:
         return "No experiments completed yet."
 
-    sorted_recs = sorted(
-        index.values(),
-        key=lambda r: r["score"] if r["score"] != float("-inf") else -999,
-        reverse=True,
-    )
+    sorted_recs = rank_experiments(index, CODE_VERSION)
 
     lines = ["## Completed Experiments (ranked by composite score)\n"]
+    if any(rec.get("feature_code") != CODE_VERSION for rec in sorted_recs):
+        lines.append(
+            "† = ran on another version of the feature code. Listed last and not comparable: features have since "
+            "been fixed that saw future prices, and the highest of these scores come from them.\n"
+        )
     lines.append(f"{'ID':<10} {'Score':>9} {'R²test':>8} {'R²train':>8} {'Gap':>7} {'Sel':>4} {'Status':<6}  Description")
     lines.append("─" * 90)
 
@@ -42,6 +46,7 @@ def build_experiment_context(index: dict[str, dict]) -> str:
         lines.append(
             f"{rec['id']:<10} {score_str} {r2:8.5f} {r2tr:8.5f} {gap:7.5f} "
             f"{str(n_sel):>4} {rec['status']:<6}  {rec['description']}"
+            f"{'' if rec.get('feature_code') == CODE_VERSION else ' †'}"
         )
 
     lines.append("")
@@ -143,7 +148,7 @@ def build_design_space() -> str:
 - max_features: 0.3, 0.5, 0.6 (default), 0.8, 1.0
 - max_iter: 100, 200, 300 (default), 500
 
-### Feature Config (config_delta.indicators) [needs_rebuild=true]
+### Feature Config (config_delta.indicators)
 - sma/ema windows: default [3,5,8,10,15,20,30,40,50,60]
 - rsi windows: default [5,6,8,10,14,20,28]
 - intraday_momentum first_hour_bars: default [6,12,18]

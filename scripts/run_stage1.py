@@ -99,7 +99,11 @@ def main():
         )
     else:
         print(f"Loading pre-computed features for {len(args.tickers)} tickers...")
-        df = load_feature_matrix(args.tickers, args.start, args.end, target=args.target)
+        try:
+            df = load_feature_matrix(args.tickers, args.start, args.end, target=args.target)
+        except ValueError as exc:
+            print(f"ERROR: {exc}\nOr use the --build flag.")
+            sys.exit(1)
         if df.empty:
             print(
                 "ERROR: No pre-computed features found. "
