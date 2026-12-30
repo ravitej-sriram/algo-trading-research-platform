@@ -3,15 +3,18 @@
 Upper-only barrier, time-out exit. No modeling, just base rates across regimes.
 """
 from pathlib import Path
+import sys
 import pandas as pd
 import numpy as np
+
+sys.path.insert(0, ".")
+from features.config import SESSION_TZ
+from features.loader import filter_regular_session
 
 RAW_DIR = Path("data/raw/prices/intraday")
 UNIVERSE = ["AAPL", "MSFT", "GOOGL", "JPM", "BAC", "GS", "XOM", "CVX", "JNJ", "UNH"]
 X_LEVELS = [0.008, 0.012, 0.015]  # 0.8%, 1.2%, 1.5% barriers
 H = 24               # 24 bars = 2 hours of 5-min data
-RTH_START = "14:30"  # UTC
-RTH_END   = "21:00"  # UTC
 
 
 def load_ticker(ticker: str) -> pd.DataFrame:
@@ -20,10 +23,7 @@ def load_ticker(ticker: str) -> pd.DataFrame:
         return pd.DataFrame()
     dfs = [pd.read_parquet(f) for f in files]
     df = pd.concat(dfs, ignore_index=True).sort_values("timestamp").reset_index(drop=True)
-    df = df.set_index("timestamp")
-    # filter to RTH only
-    df = df.between_time(RTH_START, RTH_END)
-    return df
+    return filter_regular_session(df).set_index("timestamp")
 
 
 def compute_labels(df: pd.DataFrame, x_levels: list[float]) -> pd.DataFrame:
@@ -59,9 +59,10 @@ def summarize(all_labels: pd.DataFrame, x_levels: list[float]) -> None:
         by_tkr["mean"] = (by_tkr["mean"] * 100).round(2)
         print(by_tkr.sort_values("mean", ascending=False).rename(columns={"mean": "hit_rate_%"}))
 
-        print("--- By time-of-day bucket (UTC) ---")
-        buckets = pd.cut(all_labels.index.hour + all_labels.index.minute / 60,
-                         bins=[14.5, 16, 18, 20, 21], labels=["open_14:30-16", "mid_16-18", "late_18-20", "close_20-21"],
+        print("--- By time-of-day bucket (New York time) ---")
+        clock = all_labels.index.tz_convert(SESSION_TZ)
+        buckets = pd.cut(clock.hour + clock.minute / 60,
+                         bins=[9.5, 11, 13, 15, 16], labels=["open_9:30-11", "mid_11-13", "late_13-15", "close_15-16"],
                          include_lowest=True)
         by_tod = all_labels.groupby(buckets, observed=True)[col].agg(["mean", "sum", "count"])
         by_tod["mean"] = (by_tod["mean"] * 100).round(2)

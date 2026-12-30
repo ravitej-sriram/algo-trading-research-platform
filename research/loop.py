@@ -30,8 +30,9 @@ Notes
 -----
   - Experiment state is persisted in docs/experiments/index.json.
     Re-running the script skips already-completed experiments.
-  - CLI-only mutations (EXP-001 to EXP-010) reuse the baseline feature parquets.
-    Config mutations (EXP-011+) rebuild features from raw data.
+  - Saved features are reused only if they were built with the settings, dates and
+    feature code this experiment needs. Otherwise they are rebuilt first, and the
+    output says why.
   - SHAP interaction computation is skipped (--no-interactions) to keep
     experiments fast; re-enable manually if you want interaction analysis.
 """
@@ -51,6 +52,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from features import build_features, load_feature_matrix
+from features.loader import CODE_VERSION, describe_stale, stale_features
 from models.stage1_lasso import run_stage1
 from models.stage2_xgboost import run_stage2
 from research.mutations import MUTATIONS
@@ -87,6 +89,7 @@ def write_experiment_log(rec: dict, index: dict | None = None) -> None:
         f"**Duration:** {rec['duration_s']:.0f}s  ",
         f"**Tickers:** {', '.join(rec['tickers'])}  ",
         f"**Period:** {rec['start']} → {rec['end']}  ",
+        f"**Feature code:** {rec['feature_code']}  ",
         "",
         "## What Changed",
         "",
@@ -183,6 +186,14 @@ def write_experiment_log(rec: dict, index: dict | None = None) -> None:
             "",
             f"## Baseline Comparison (vs {baseline_id}: {index[baseline_id].get('description', '')})",
             "",
+        ]
+        if index[baseline_id].get("feature_code") != rec["feature_code"]:
+            lines += [
+                f"⚠ {baseline_id} ran on a different version of the feature code, so the deltas mix that change with "
+                "this one. Rerun the baseline before drawing conclusions.",
+                "",
+            ]
+        lines += [
             f"| Metric | This experiment | {baseline_id} | Delta |",
             "|--------|----------------|---------------|-------|",
         ]
@@ -238,6 +249,27 @@ def write_experiment_log(rec: dict, index: dict | None = None) -> None:
 
 # ── Core experiment runner ─────────────────────────────────────────────────────
 
+def load_experiment_features(
+    tickers: list[str],
+    start: str,
+    end: str,
+    config_delta: dict,
+    target: str,
+    force_rebuild: bool = False,
+):
+    """Load the features an experiment needs, first rebuilding any that are missing or don't match."""
+    if force_rebuild:
+        stale = dict.fromkeys(tickers, "rebuild requested")
+    else:
+        stale = stale_features(tickers, start, end, config_delta)
+    if stale:
+        print(f"\n[Quant] Building features (config_delta={bool(config_delta)})...\n{describe_stale(stale)}")
+        build_features(list(stale), start, end, config=config_delta, save=True)
+    else:
+        print("\n[Quant] Loading pre-computed features...")
+    return load_feature_matrix(tickers, start, end, target=target, config=config_delta)
+
+
 def run_experiment(
     mut: dict,
     tickers: list[str],
@@ -252,7 +284,6 @@ def run_experiment(
     config_delta: dict = mut["config_delta"]
     s1_overrides: dict = mut["stage1_args"]
     s2_overrides: dict = mut["stage2_args"]
-    needs_rebuild: bool = mut["needs_rebuild"] or force_rebuild
     baseline_id: str | None = mut.get("baseline_experiment")
 
     print(f"\n{'=' * 70}")
@@ -264,21 +295,12 @@ def run_experiment(
     target_col = s1_overrides.get("target_col", "target_fwd_ret_6")
     target_name = target_col.replace("target_", "")
 
-    if needs_rebuild:
-        print(f"\n[Quant] Building features (config_delta={bool(config_delta)})...")
-        df = build_features(
-            tickers, start, end,
-            config=config_delta if config_delta else None,
-            save=True,
-        )
-        df = load_feature_matrix(tickers, start, end, target=target_name)
-    else:
-        print("\n[Quant] Loading pre-computed features...")
-        df = load_feature_matrix(tickers, start, end, target=target_name)
-        if df.empty:
-            raise RuntimeError(
-                "No pre-computed features found. Run EXP-001 first (or use --rebuild)."
-            )
+    df = load_experiment_features(
+        tickers, start, end, config_delta, target_name,
+        force_rebuild=mut["needs_rebuild"] or force_rebuild,
+    )
+    if df.empty:
+        raise RuntimeError(f"No features for {', '.join(tickers)} from {start} to {end}. Are there raw prices?")
 
     print(f"  Loaded {len(df):,} rows, {len(df.columns)} columns")
 
@@ -304,7 +326,7 @@ def run_experiment(
         print("  [Skeptic] 0 features selected — skipping Stage 2")
         duration = time.time() - t0
         rec = {
-            "id": exp_id, "description": desc,
+            "id": exp_id, "description": desc, "feature_code": CODE_VERSION,
             "timestamp": datetime.now().isoformat(), "duration_s": round(duration, 1),
             "tickers": tickers, "start": start, "end": end,
             "config_delta": config_delta, "stage1_args": s1_overrides, "stage2_args": s2_overrides,
@@ -345,7 +367,7 @@ def run_experiment(
 
     duration = time.time() - t0
     rec = {
-        "id": exp_id, "description": desc,
+        "id": exp_id, "description": desc, "feature_code": CODE_VERSION,
         "timestamp": datetime.now().isoformat(), "duration_s": round(duration, 1),
         "tickers": tickers, "start": start, "end": end,
         "config_delta": config_delta, "stage1_args": s1_overrides, "stage2_args": s2_overrides,
@@ -369,11 +391,7 @@ def print_review(
     proposed_ids: set[str] | None = None,
 ) -> None:
     proposed_ids = proposed_ids or set()
-    all_recs = sorted(
-        index.values(),
-        key=lambda r: r["score"] if r["score"] != float("-inf") else -999,
-        reverse=True,
-    )
+    all_recs = evaluator.rank_experiments(index, CODE_VERSION)
 
     print(f"\n{'╔' + '═' * 74 + '╗'}")
     print(f"{'║':1}{'EXPERIMENT REVIEW':^74}{'║':1}")
@@ -390,11 +408,14 @@ def print_review(
         marker = " ◀" if rec["id"] in batch_ids else ""
         flag_marker = " ⚠" if rec["skeptic_flags"] else ""
         proposed_marker = " ★" if rec["id"] in proposed_ids else ""
+        old_marker = "" if rec.get("feature_code") == CODE_VERSION else " †"
         print(
             f"  {rec['id']:<10} {rec['description'][:38]:<38} "
             f"{rec['score']:>8.5f} {r2:>8.5f} {gap:>7.5f} {str(n_sel):>4} "
-            f"{rec['status']:<8}{marker}{flag_marker}{proposed_marker}"
+            f"{rec['status']:<8}{marker}{flag_marker}{proposed_marker}{old_marker}"
         )
+    if any(rec.get("feature_code") != CODE_VERSION for rec in all_recs):
+        print("\n  † ran on another version of the feature code: not comparable with the rest")
 
     if batch_ids:
         batch_recs = [index[i] for i in batch_ids if i in index]
@@ -455,7 +476,7 @@ def main() -> None:
         print(f"\n{'ID':<10} {'needs_rebuild':<14} Description")
         print(f"{'─' * 10} {'─' * 14} {'─' * 50}")
         for m in MUTATIONS:
-            rb = "rebuild" if m["needs_rebuild"] else "reuse cache"
+            rb = "always" if m["needs_rebuild"] else "if needed"
             print(f"{m['id']:<10} {rb:<14} {m['description']}")
         return
 
@@ -548,7 +569,7 @@ def main() -> None:
                 import traceback
                 traceback.print_exc()
                 rec = {
-                    "id": mut["id"], "description": mut["description"],
+                    "id": mut["id"], "description": mut["description"], "feature_code": CODE_VERSION,
                     "timestamp": datetime.now().isoformat(), "duration_s": 0,
                     "tickers": args.tickers, "start": args.start, "end": args.end,
                     "config_delta": mut["config_delta"],

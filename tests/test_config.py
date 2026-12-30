@@ -2,7 +2,7 @@
 
 import pytest
 from features.config import (
-    DEFAULT_CONFIG, BARS_PER_SESSION, merge_config, validate_config,
+    DEFAULT_CONFIG, BARS_PER_SESSION, merge_config, session_minutes, validate_config,
 )
 
 
@@ -93,5 +93,10 @@ class TestConstants:
         assert BARS_PER_SESSION == 78
 
     def test_default_session_times(self):
-        assert DEFAULT_CONFIG["session_start"] == "14:30"
-        assert DEFAULT_CONFIG["session_end"] == "21:00"
+        """New York time, not UTC."""
+        assert DEFAULT_CONFIG["session_start"] == "09:30"
+        assert DEFAULT_CONFIG["session_end"] == "16:00"
+
+    def test_session_minutes(self):
+        assert session_minutes(DEFAULT_CONFIG) == BARS_PER_SESSION * 5
+        assert session_minutes({"session_start": "10:00", "session_end": "15:00"}) == 300

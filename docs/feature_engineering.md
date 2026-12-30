@@ -78,11 +78,11 @@ The default configuration generates ~194 features across these categories. All w
 
 | Feature | Description | |
 |---------|-------------|---|
-| `or_width_pct_{N}m` | Opening range width as % of price | 15m, 30m |
+| `or_width_pct_{N}m` | Opening range width as % of price (all `or_*` are NaN until the range is complete) | 15m, 30m |
 | `or_breakout_up_{N}m` | Binary: close above opening range high | 15m, 30m |
 | `or_breakout_down_{N}m` | Binary: close below opening range low | 15m, 30m |
 | `or_position_{N}m` | Where close sits in the opening range (0=low, 1=high) | 15m, 30m |
-| `intraday_mom_{N}` | Return from session open to bar N (broadcast to all bars) | 6, 12, 18 bars |
+| `intraday_mom_{N}` | Return from session open to bar N (NaN before bar N, then constant) | 6, 12, 18 bars |
 | `cum_ret` | Running return from session open | — |
 | `gap` | (session open - previous close) / previous close | — |
 | `consec_up` | Count of consecutive up bars ending at current bar | — |
@@ -104,7 +104,7 @@ Target variables are forward-looking and **strictly isolated** from features to 
 
 | Target | Description | Example |
 |--------|-------------|---------|
-| `target_fwd_ret_{N}` | Percentage return over the next N bars | `fwd_ret_6` = return over next 30 min |
+| `target_fwd_ret_{N}` | Percentage return over the next N bars of the same day | `fwd_ret_6` = return over next 30 min |
 | `target_fwd_dir_{N}` | Binary: 1 if price goes up over next N bars, 0 otherwise | `fwd_dir_6` = direction over next 30 min |
 
 Choose the target based on what you want to predict:
@@ -112,6 +112,8 @@ Choose the target based on what you want to predict:
 - **Logistic regression / classification**: Use `fwd_dir_N` (binary target)
 
 ### Choosing a prediction horizon
+
+> **Out of date**: the two tables below were measured before the lookahead fixes of April and December 2026. Clean reruns found no reliable signal.
 
 We tested four horizons on AAPL (full year 2024) using Elastic Net with walk-forward CV:
 
@@ -228,7 +230,7 @@ Once you evaluate on the holdout set, it's "burned" — do not iterate based on 
 
 - **Indicator warmup**: The first `max(windows)` bars of each day produce NaN values (e.g., SMA-60 needs 60 bars of history). These rows are **dropped, not filled**. Forward-filling or interpolating would be fabricating data.
 - **Gap feature**: The first day in the dataset will have NaN for the gap feature (no previous session close). This row is dropped.
-- **Target variables**: The last N bars of each day have NaN targets (no future bars to compute forward returns). These are dropped during modeling.
+- **Target variables**: The last N bars of each day have NaN targets (a forward return never reaches into the next day). These are dropped during modeling.
 
 ## Configuration
 
@@ -265,4 +267,9 @@ Load pre-computed features:
 from features import load_feature_matrix
 
 df = load_feature_matrix(["AAPL", "MSFT"], "2024-01-02", "2024-06-30")
+
+# Features built with custom settings have to be asked for with the same settings
+df = load_feature_matrix(["AAPL"], "2024-01-02", "2024-06-30", config=custom)
 ```
+
+Each ticker's folder also holds a `_build.json` recording what its files were built from: the settings, a fingerprint of the feature code, and the trading days. `load_feature_matrix` raises an error when that doesn't match the request, rather than returning features that look right but aren't.

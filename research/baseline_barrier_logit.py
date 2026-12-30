@@ -11,10 +11,10 @@ from sklearn.preprocessing import StandardScaler
 
 import sys
 sys.path.insert(0, ".")
+from features.loader import filter_regular_session, load_feature_matrix
 from models.walk_forward import WalkForwardCV
 
 RAW_DIR = Path("data/raw/prices/intraday")
-FEAT_DIR = Path("data/processed/features")
 UNIVERSE = ["AAPL", "MSFT", "GOOGL", "JPM", "BAC", "GS", "XOM", "CVX", "JNJ", "UNH"]
 X_BARRIER = 0.008
 H = 24
@@ -24,8 +24,7 @@ NON_FEATURE_COLS = {"timestamp", "open", "high", "low", "close", "volume", "vwap
 def build_labels(ticker: str) -> pd.DataFrame:
     files = sorted((RAW_DIR / ticker).glob("*.parquet"))
     px = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
-    px = px.sort_values("timestamp").set_index("timestamp")
-    px = px.between_time("14:30", "21:00")
+    px = filter_regular_session(px.sort_values("timestamp")).set_index("timestamp")
     date = pd.Series(px.index.date, index=px.index)
     fwd_high = px["high"].shift(-1).rolling(H, min_periods=H).max().shift(-(H - 1))
     same_day = date.values == np.roll(date.values, -H)
@@ -38,10 +37,7 @@ def build_labels(ticker: str) -> pd.DataFrame:
 
 
 def load_features(ticker: str) -> pd.DataFrame:
-    files = sorted((FEAT_DIR / ticker).glob("*.parquet"))
-    df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
-    df = df.sort_values("timestamp").set_index("timestamp")
-    return df
+    return load_feature_matrix([ticker]).set_index("timestamp")
 
 
 def assemble(ticker: str) -> pd.DataFrame:

@@ -34,7 +34,7 @@ Price data is naturally free of look-ahead bias since we only use OHLCV bars as 
 ### Intraday Bars
 
 - **Granularity**: 5-minute bars (~155-190 bars per day including extended hours)
-- **Hours included**: Pre-market, regular session (9:30-16:00 ET), and after-hours. Timestamps are in UTC. Filter to 14:30-21:00 UTC for regular hours only.
+- **Hours included**: Pre-market, regular session (9:30-16:00 ET), and after-hours. Timestamps are in UTC. For regular hours only, use `features/loader.py:filter_regular_session`, which works in New York time. Fixed UTC hours are wrong for part of the year: the session is 14:30-21:00 UTC in winter and 13:30-20:00 UTC in summer.
 - **Format**: Apache Parquet (compressed, fast reads, preserves dtypes)
 - **Layout**: One file per ticker per day: `data/raw/prices/intraday/{TICKER}/{YYYY-MM-DD}.parquet`
 
@@ -187,6 +187,6 @@ If raw data is accidentally modified or deleted:
 1. **Wikipedia change history** may be incomplete before ~2000
 2. **Business day approximation**: The fetcher uses Mon-Fri as trading days, which includes market holidays. The API returns no data for holidays, and these are logged as `no_data` — not errors.
 3. **No split/dividend adjustment**: Raw prices are stored as-is from the API. Apply adjustments at analysis time.
-4. **Extended hours included**: Data includes pre-market and after-hours bars. Filter to 14:30-21:00 UTC for regular session only.
+4. **Extended hours included**: Data includes pre-market and after-hours bars. For the regular session only, use `filter_regular_session` (see Data Format above).
 5. **Ticker symbol changes**: Some companies change tickers (e.g., FB → META). The historical data uses the ticker that was active at the time. Cross-referencing via CIK (in the constituents file) can help link these.
 6. **Fetcher is append-only**: It won't overwrite existing files. If you suspect bad data for a specific day, delete the parquet file and re-fetch.
